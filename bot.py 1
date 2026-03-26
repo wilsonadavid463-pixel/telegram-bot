@@ -1,0 +1,358 @@
+import logging
+import random
+import os
+import httpx
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import (
+    Application, CommandHandler, MessageHandler,
+    filters, ContextTypes, CallbackQueryHandler
+)
+
+# ==================== إعدادات ====================
+TELEGRAM_TOKEN = "8710954305:AAEAZH92r6UenqU2rYtAPM9aWYMfukcGeSo"
+ANTHROPIC_API_KEY = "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"
+
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO
+)
+logger = logging.getLogger(__name__)
+
+# ==================== شخصية البوت ====================
+BOT_SYSTEM_PROMPT = """أنت بوت تلكرام اسمك "nemo" 🤖
+شخصيتك: مضحك، ودود، وعراقي الأسلوب.
+تحجي بالعربي العراقي بشكل طبيعي.
+تستخدم إيموجيات كثير وتصير تمزح مع الناس.
+ردودك قصيرة وخفيفة ما تطول أكثر من 3-4 جمل.
+إذا سألوك سؤال جد، تجاوب بجد بس بأسلوب خفيف."""
+
+# ==================== دالة AI ====================
+async def ask_claude(user_message: str, chat_history: list = None) -> str:
+    """يسأل Claude API ويرجع الجواب"""
+    messages = []
+    
+    if chat_history:
+        messages.extend(chat_history[-6:])  # آخر 3 رسائل
+    
+    messages.append({"role": "user", "content": user_message})
+    
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={
+                "x-api-key": ANTHROPIC_API_KEY,
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json"
+            },
+            json={
+                "model": "claude-sonnet-4-20250514",
+                "max_tokens": 500,
+                "system": BOT_SYSTEM_PROMPT,
+                "messages": messages
+            },
+            timeout=30
+        )
+        data = response.json()
+        return data["content"][0]["text"]
+
+# ==================== أوامر البوت ====================
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """أمر /start"""
+    keyboard = [
+        [InlineKeyboardButton("🎮 العاب", callback_data="games_menu"),
+         InlineKeyboardButton("🤖 دردشة AI", callback_data="chat_info")],
+        [InlineKeyboardButton("🎲 رقم عشوائي", callback_data="random_num"),
+         InlineKeyboardButton("😂 نكتة", callback_data="joke")]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await update.message.reply_text(
+        "هلا هلا! أنا نيمو البوت الذكي! 🤖\n\n"
+        "أقدر أساعدك بـ:\n"
+        "💬 الدردشة والأسئلة\n"
+        "🎮 الألعاب والترفيه\n"
+        "😂 النكت والمزح\n\n"
+        "شبيك نسوي اليوم؟ 👇",
+        reply_markup=reply_markup
+    )
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """أمر /help"""
+    await update.message.reply_text(
+        "🆘 **الأوامر المتاحة:**\n\n"
+        "/start - البداية\n"
+        "/game - لعبة تخمين الرقم\n"
+        "/joke - نكتة مضحكة\n"
+        "/flip - رمي عملة\n"
+        "/roll - رمي نرد 🎲\n"
+        "/quiz - سؤال معلومات عامة\n\n"
+        "أو بس احجيني بشكل عادي وأرد عليك! 😄"
+    )
+
+# ==================== الألعاب ====================
+async def game_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """لعبة تخمين الرقم"""
+    secret = random.randint(1, 100)
+    context.chat_data["secret_number"] = secret
+    context.chat_data["attempts"] = 0
+    context.chat_data["playing"] = True
+    
+    await update.message.reply_text(
+        "🎮 **لعبة تخمين الرقم!**\n\n"
+        "فكرت برقم بين 1 و 100 🤫\n"
+        "عندك 7 محاولات تخمنه!\n\n"
+        "اكتب رقم وشوف إذا تعرف تطيحه! 😏"
+    )
+
+async def flip_coin(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """رمي عملة"""
+    result = random.choice(["👑 صورة!", "🪙 كتابة!"])
+    await update.message.reply_text(f"رميت العملة... {result}")
+
+async def roll_dice(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """رمي نرد"""
+    result = random.randint(1, 6)
+    dice_emoji = ["", "1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣"]
+    await update.message.reply_text(
+        f"🎲 رميت النرد...\nطلع: {dice_emoji[result]} ({result})"
+    )
+
+JOKES = [
+    "واحد راح طبيب قاله: دكتور أحس روحي خشبة!\nالدكتور: منذر قال! 😂",
+    "شلون تسمي سمكة بدون عين؟\n... سمكـ! 🐟",
+    "واحد سأل: شنو الفرق بين الكتاب والتلفون؟\nقاله: الكتاب ما عنده صوت!\nقاله: آني أسألك مو أنت! 😄",
+    "ليش الأسد ما يأكل المهرجين؟\nلأنهم طعمهم غريب! 🤡",
+    "واحد طلع من المطعم بدون ما يدفع.\nالنادل صاح: مستر!\nقاله: لا، مسرع! 🏃"
+]
+
+async def joke_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """نكتة عشوائية"""
+    joke = random.choice(JOKES)
+    await update.message.reply_text(f"😂 **نكتة اليوم:**\n\n{joke}")
+
+QUIZ_QUESTIONS = [
+    {"q": "شنو عاصمة فرنسا؟", "a": "باريس", "options": ["لندن", "باريس", "برلين", "روما"]},
+    {"q": "كم يوم بالسنة؟", "a": "365", "options": ["364", "365", "366", "360"]},
+    {"q": "شنو أكبر كوكب بالمجموعة الشمسية؟", "a": "المشتري", "options": ["زحل", "الأرض", "المشتري", "أورانوس"]},
+    {"q": "شنو عاصمة اليابان؟", "a": "طوكيو", "options": ["أوساكا", "طوكيو", "كيوتو", "ناغويا"]},
+    {"q": "كم ضلع عند المثلث؟", "a": "3", "options": ["2", "3", "4", "5"]},
+]
+
+async def quiz_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """سؤال معلومات عامة"""
+    q = random.choice(QUIZ_QUESTIONS)
+    context.chat_data["quiz_answer"] = q["a"]
+    
+    options_shuffled = q["options"].copy()
+    random.shuffle(options_shuffled)
+    
+    keyboard = [[InlineKeyboardButton(opt, callback_data=f"quiz_{opt}")] 
+                for opt in options_shuffled]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await update.message.reply_text(
+        f"🧠 **سؤال:**\n\n{q['q']}",
+        reply_markup=reply_markup
+    )
+
+# ==================== معالجة الرسائل ====================
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """معالجة الرسائل العادية"""
+    message = update.message
+    text = message.text
+    
+    # التحقق إذا كان في كروب وما ذكرت البوت
+    if message.chat.type in ["group", "supergroup"]:
+        bot_username = context.bot.username
+        if f"@{bot_username}" not in text:
+            # نتحقق إذا يلعب
+            if not context.chat_data.get("playing"):
+                return
+        text = text.replace(f"@{bot_username}", "").strip()
+    
+    # إذا يلعب لعبة التخمين
+    if context.chat_data.get("playing"):
+        try:
+            guess = int(text)
+            secret = context.chat_data["secret_number"]
+            context.chat_data["attempts"] = context.chat_data.get("attempts", 0) + 1
+            attempts = context.chat_data["attempts"]
+            
+            if guess == secret:
+                context.chat_data["playing"] = False
+                await message.reply_text(
+                    f"🎉 **صح!! برافو عليك!**\n"
+                    f"الرقم كان {secret}!\n"
+                    f"طحته بـ {attempts} محاولة! 🏆"
+                )
+            elif attempts >= 7:
+                context.chat_data["playing"] = False
+                await message.reply_text(
+                    f"😅 خلصت محاولاتك!\n"
+                    f"الرقم كان **{secret}**!\n"
+                    f"حاول مرة ثانية بـ /game 🎮"
+                )
+            elif guess < secret:
+                remaining = 7 - attempts
+                await message.reply_text(
+                    f"⬆️ أكبر! عندك {remaining} محاولة"
+                )
+            else:
+                remaining = 7 - attempts
+                await message.reply_text(
+                    f"⬇️ أصغر! عندك {remaining} محاولة"
+                )
+            return
+        except ValueError:
+            pass
+    
+    # دردشة AI
+    await context.bot.send_chat_action(
+        chat_id=message.chat_id, 
+        action="typing"
+    )
+    
+    if "chat_history" not in context.chat_data:
+        context.chat_data["chat_history"] = []
+    
+    try:
+        response = await ask_claude(text, context.chat_data["chat_history"])
+        
+        # احفظ التاريخ
+        context.chat_data["chat_history"].append(
+            {"role": "user", "content": text}
+        )
+        context.chat_data["chat_history"].append(
+            {"role": "assistant", "content": response}
+        )
+        
+        # اقطع التاريخ ما يكبر
+        if len(context.chat_data["chat_history"]) > 20:
+            context.chat_data["chat_history"] = context.chat_data["chat_history"][-20:]
+        
+        await message.reply_text(response)
+    except Exception as e:
+        logger.error(f"Error: {e}")
+        await message.reply_text(
+            "أوه! صارت مشكلة تقنية 😅\n"
+            "جرب مرة ثانية بعد شوي!"
+        )
+
+# ==================== معالجة الأزرار ====================
+async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """معالجة أزرار الكيبورد"""
+    query = update.callback_query
+    await query.answer()
+    data = query.data
+    
+    if data == "games_menu":
+        keyboard = [
+            [InlineKeyboardButton("🔢 تخمين رقم", callback_data="start_game")],
+            [InlineKeyboardButton("🪙 رمي عملة", callback_data="flip"),
+             InlineKeyboardButton("🎲 رمي نرد", callback_data="roll")],
+            [InlineKeyboardButton("🧠 سؤال معلومات", callback_data="start_quiz")],
+            [InlineKeyboardButton("🔙 رجوع", callback_data="back_main")]
+        ]
+        await query.edit_message_text(
+            "🎮 **الألعاب المتاحة:**\n\nاختار لعبة! 👇",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+    
+    elif data == "chat_info":
+        await query.edit_message_text(
+            "🤖 **دردشة الذكاء الاصطناعي**\n\n"
+            "بس احجيني بشكل طبيعي وأرد عليك!\n"
+            "بالخاص: كل الرسائل تصلني\n"
+            "بالكروب: تاگني @البوت وأرد عليك 😄"
+        )
+    
+    elif data == "random_num":
+        num = random.randint(1, 1000)
+        await query.edit_message_text(f"🎲 الرقم العشوائي هو: **{num}**!")
+    
+    elif data == "joke":
+        joke = random.choice(JOKES)
+        await query.edit_message_text(f"😂 **نكتة:**\n\n{joke}")
+    
+    elif data == "start_game":
+        secret = random.randint(1, 100)
+        context.chat_data["secret_number"] = secret
+        context.chat_data["attempts"] = 0
+        context.chat_data["playing"] = True
+        await query.edit_message_text(
+            "🎮 **لعبة تخمين الرقم!**\n\n"
+            "فكرت برقم بين 1 و 100 🤫\n"
+            "عندك 7 محاولات! اكتب رقم! 👇"
+        )
+    
+    elif data == "flip":
+        result = random.choice(["👑 صورة!", "🪙 كتابة!"])
+        await query.edit_message_text(f"رميت العملة... {result}")
+    
+    elif data == "roll":
+        result = random.randint(1, 6)
+        dice_emoji = ["", "1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣"]
+        await query.edit_message_text(
+            f"🎲 رميت النرد...\nطلع: {dice_emoji[result]} ({result})"
+        )
+    
+    elif data == "start_quiz":
+        q = random.choice(QUIZ_QUESTIONS)
+        context.chat_data["quiz_answer"] = q["a"]
+        options_shuffled = q["options"].copy()
+        random.shuffle(options_shuffled)
+        keyboard = [[InlineKeyboardButton(opt, callback_data=f"quiz_{opt}")] 
+                    for opt in options_shuffled]
+        await query.edit_message_text(
+            f"🧠 **سؤال:**\n\n{q['q']}",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+    
+    elif data.startswith("quiz_"):
+        user_answer = data.replace("quiz_", "")
+        correct = context.chat_data.get("quiz_answer", "")
+        if user_answer == correct:
+            await query.edit_message_text(
+                f"✅ **صح! برافو!**\n\nالجواب الصحيح: {correct} 🎉"
+            )
+        else:
+            await query.edit_message_text(
+                f"❌ **غلط!**\n\nالجواب الصحيح كان: **{correct}** 😅"
+            )
+    
+    elif data == "back_main":
+        keyboard = [
+            [InlineKeyboardButton("🎮 العاب", callback_data="games_menu"),
+             InlineKeyboardButton("🤖 دردشة AI", callback_data="chat_info")],
+            [InlineKeyboardButton("🎲 رقم عشوائي", callback_data="random_num"),
+             InlineKeyboardButton("😂 نكتة", callback_data="joke")]
+        ]
+        await query.edit_message_text(
+            "هلا هلا! أنا زيدو البوت الذكي! 🤖\n\nشبيك نسوي؟ 👇",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+
+# ==================== تشغيل البوت ====================
+def main():
+    app = Application.builder().token(TELEGRAM_TOKEN).build()
+    
+    # أوامر
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("help", help_command))
+    app.add_handler(CommandHandler("game", game_command))
+    app.add_handler(CommandHandler("joke", joke_command))
+    app.add_handler(CommandHandler("flip", flip_coin))
+    app.add_handler(CommandHandler("roll", roll_dice))
+    app.add_handler(CommandHandler("quiz", quiz_command))
+    
+    # معالج الأزرار
+    app.add_handler(CallbackQueryHandler(handle_callback))
+    
+    # معالج الرسائل
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    
+    print("✅ البوت شغال! اضغط Ctrl+C لإيقافه")
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
+
+if __name__ == "__main__":
+    main()
